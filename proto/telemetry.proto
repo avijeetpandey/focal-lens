@@ -1,0 +1,214 @@
+syntax = "proto3";
+
+package focal_lens.telemetry.v1;
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/struct.proto";
+
+// ── Severity ──────────────────────────────────────────────────────────────────
+
+enum LogSeverity {
+  LOG_SEVERITY_UNSPECIFIED = 0;
+  LOG_SEVERITY_TRACE       = 1;
+  LOG_SEVERITY_DEBUG       = 2;
+  LOG_SEVERITY_INFO        = 3;
+  LOG_SEVERITY_WARN        = 4;
+  LOG_SEVERITY_ERROR       = 5;
+  LOG_SEVERITY_FATAL       = 6;
+}
+
+// ── Network enums ─────────────────────────────────────────────────────────────
+
+enum HttpMethod {
+  HTTP_METHOD_UNSPECIFIED = 0;
+  HTTP_METHOD_GET         = 1;
+  HTTP_METHOD_POST        = 2;
+  HTTP_METHOD_PUT         = 3;
+  HTTP_METHOD_PATCH       = 4;
+  HTTP_METHOD_DELETE      = 5;
+  HTTP_METHOD_HEAD        = 6;
+  HTTP_METHOD_OPTIONS     = 7;
+}
+
+enum NetworkType {
+  NETWORK_TYPE_UNSPECIFIED  = 0;
+  NETWORK_TYPE_WIFI         = 1;
+  NETWORK_TYPE_CELLULAR_2G  = 2;
+  NETWORK_TYPE_CELLULAR_3G  = 3;
+  NETWORK_TYPE_CELLULAR_4G  = 4;
+  NETWORK_TYPE_CELLULAR_5G  = 5;
+  NETWORK_TYPE_ETHERNET     = 6;
+  NETWORK_TYPE_NONE         = 7;
+}
+
+// ── Device context ────────────────────────────────────────────────────────────
+
+// Stable device + session metadata attached to every TelemetryEvent.
+// Fields that are constant for the session lifetime are set once on SDK init;
+// volatile fields (battery_level, network_type) are snapshotted per-event.
+message DeviceContext {
+  // Stable, randomly generated at first install; persisted in secure storage
+  string device_id            = 1;
+  // Randomly generated on each app foreground; cleared on terminate
+  string session_id           = 2;
+  string app_version          = 3;
+  string app_build_number     = 4;
+  string os_name              = 5;  // "iOS" | "Android"
+  string os_version           = 6;  // "17.5.1"
+  string device_model         = 7;  // "iPhone16,2"
+  string device_manufacturer  = 8;  // "Apple" | "Samsung"
+  string locale               = 9;  // BCP-47 tag, e.g. "en-IN"
+  string timezone             = 10; // IANA tz, e.g. "Asia/Kolkata"
+  bool   is_emulator          = 11;
+  NetworkType network_type    = 12;
+  // Bytes available to the app at snapshot time
+  int64  available_memory_bytes = 13;
+  // [0.0, 1.0]; -1.0 when the device doesn't expose this
+  double battery_level          = 14;
+  // Carrier name (empty when Wi-Fi only)
+  string carrier_name           = 15;
+}
+
+// ── Event payloads ────────────────────────────────────────────────────────────
+
+// A structured log line emitted by the app or SDK.
+message LogEvent {
+  LogSeverity severity   = 1;
+  string      message    = 2;
+  // Arbitrary key-value pairs for structured context
+  map<string, string> attributes = 3;
+  // Logical subsystem emitting the log, e.g. "AuthService"
+  string logger_name     = 4;
+  string thread_name     = 5;
+  // Populated only for WARN / ERROR / FATAL
+  string stack_trace     = 6;
+  // Exception class name when the log is the result of a caught exception
+  string exception_type  = 7;
+}
+
+// A completed HTTP request/response pair captured by the network interceptor.
+message NetworkRequest {
+  HttpMethod method              = 1;
+  // Full URL, sanitized (no credentials, query params stripped by default)
+  string     url                 = 2;
+  string     host                = 3;
+  string     path                = 4;
+  // 0 when the connection never reached the server (DNS/TLS failure)
+  int32      status_code         = 5;
+  // Wall-clock elapsed from first byte sent to last byte received
+  int64      duration_ms         = 6;
+  // DNS lookup time in ms; -1 when not available
+  int64      dns_lookup_ms       = 7;
+  // TLS handshake time in ms; -1 when not available or not TLS
+  int64      tls_handshake_ms    = 8;
+  int64      request_body_bytes  = 9;
+  int64      response_body_bytes = 10;
+  bool       is_cache_hit        = 11;
+  // Non-empty when the request failed before a status code was received
+  string     error_message       = 12;
+  // Selective header capture; omitted by default for privacy
+  map<string, string> request_headers  = 13;
+  map<string, string> response_headers = 14;
+  // Populated when using a CDN or reverse proxy
+  string cache_control           = 15;
+  string content_type            = 16;
+}
+
+// A user gesture or navigation event captured by the UI instrumentation layer.
+message UserInteraction {
+  enum InteractionType {
+    INTERACTION_TYPE_UNSPECIFIED  = 0;
+    INTERACTION_TYPE_TAP          = 1;
+    INTERACTION_TYPE_DOUBLE_TAP   = 2;
+    INTERACTION_TYPE_LONG_PRESS   = 3;
+    INTERACTION_TYPE_SWIPE        = 4;
+    INTERACTION_TYPE_PINCH        = 5;
+    INTERACTION_TYPE_SCROLL       = 6;
+    INTERACTION_TYPE_FOCUS        = 7;
+    INTERACTION_TYPE_BLUR         = 8;
+    INTERACTION_TYPE_NAVIGATION   = 9;
+  }
+
+  InteractionType type        = 1;
+  // Stable identifier assigned in the UI framework (accessibility ID, view tag)
+  string element_id           = 2;
+  string element_type         = 3;  // "Button" | "TextField" | "ListView"
+  string screen_name          = 4;
+  // Destination screen for NAVIGATION events
+  string destination_screen   = 5;
+  // Arbitrary properties (e.g. item index for list taps)
+  map<string, string> properties = 6;
+}
+
+// App process lifecycle transitions.
+message AppLifecycleEvent {
+  enum LifecycleState {
+    LIFECYCLE_STATE_UNSPECIFIED  = 0;
+    LIFECYCLE_STATE_LAUNCHED     = 1;
+    LIFECYCLE_STATE_FOREGROUND   = 2;
+    LIFECYCLE_STATE_BACKGROUND   = 3;
+    LIFECYCLE_STATE_TERMINATED   = 4;
+    LIFECYCLE_STATE_CRASH        = 5;
+    LIFECYCLE_STATE_LOW_MEMORY   = 6;
+  }
+
+  LifecycleState state          = 1;
+  LifecycleState previous_state = 2;
+  // How long the session was active before this transition, in milliseconds
+  int64 session_duration_ms     = 3;
+  // POSIX signal name for CRASH state, e.g. "SIGSEGV"
+  string crash_signal           = 4;
+  string crash_stack_trace      = 5;
+  // Memory pressure level at time of crash or low-memory event
+  string memory_pressure_level  = 6;
+}
+
+// ── Top-level envelope ────────────────────────────────────────────────────────
+
+// The atomic unit stored in the ring buffer.  Every write to the buffer
+// produces exactly one TelemetryEvent.
+message TelemetryEvent {
+  // RFC-4122 v4 UUID, generated on device
+  string event_id = 1;
+  // Wall clock time when the event occurred (UTC)
+  google.protobuf.Timestamp occurred_at = 2;
+  // Monotonic nanoseconds since process start — for ordering within a session
+  int64 monotonic_ns = 3;
+  // Device snapshot at the moment of the event
+  DeviceContext device_context = 4;
+
+  oneof payload {
+    LogEvent           log              = 5;
+    NetworkRequest     network_request  = 6;
+    UserInteraction    user_interaction = 7;
+    AppLifecycleEvent  lifecycle        = 8;
+  }
+
+  // Sequence number assigned by the ring buffer; monotonically increasing
+  // within a session.  Used to detect dropped events on the server.
+  uint64 sequence_number = 9;
+}
+
+// ── Flush payload ─────────────────────────────────────────────────────────────
+
+// The complete payload posted to POST /v1/flush.
+// The entire message is gzip-compressed before transmission.
+message TelemetryBatch {
+  // RFC-4122 v4 UUID identifying this upload attempt
+  string batch_id = 1;
+  google.protobuf.Timestamp flushed_at = 2;
+  // ID of the workflow that triggered the flush; empty for manual flushes
+  string flush_trigger_workflow_id = 3;
+  // Reason string for observability ("crash", "manual", "threshold", "periodic")
+  string flush_reason = 4;
+  repeated TelemetryEvent events = 5;
+  // Device context at flush time (may differ from per-event snapshots)
+  DeviceContext device_context = 6;
+  // SHA-256 of the serialized `events` repeated field, before compression
+  bytes checksum_sha256 = 7;
+  // Total events that were in the buffer at flush time (may exceed len(events)
+  // if the batch was truncated due to payload size limits)
+  uint32 total_events_in_buffer = 8;
+  // SDK version that created this batch
+  string sdk_version = 9;
+}
