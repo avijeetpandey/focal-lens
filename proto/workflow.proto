@@ -1,0 +1,200 @@
+syntax = "proto3";
+
+package focal_lens.workflow.v1;
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/duration.proto";
+
+// ── Condition primitives ──────────────────────────────────────────────────────
+
+// The field on a TelemetryEvent that a Condition targets.
+// Enum values map 1:1 to the accessor paths used by the evaluation engine.
+enum ConditionField {
+  CONDITION_FIELD_UNSPECIFIED              = 0;
+
+  // LogEvent fields
+  CONDITION_FIELD_LOG_SEVERITY             = 1;
+  CONDITION_FIELD_LOG_MESSAGE              = 2;
+  CONDITION_FIELD_LOG_LOGGER_NAME          = 3;
+  CONDITION_FIELD_LOG_EXCEPTION_TYPE       = 4;
+
+  // NetworkRequest fields
+  CONDITION_FIELD_NETWORK_STATUS_CODE      = 10;
+  CONDITION_FIELD_NETWORK_URL              = 11;
+  CONDITION_FIELD_NETWORK_HOST             = 12;
+  CONDITION_FIELD_NETWORK_DURATION_MS      = 13;
+  CONDITION_FIELD_NETWORK_HTTP_METHOD      = 14;
+  CONDITION_FIELD_NETWORK_ERROR_MESSAGE    = 15;
+
+  // AppLifecycleEvent fields
+  CONDITION_FIELD_LIFECYCLE_STATE          = 20;
+
+  // UserInteraction fields
+  CONDITION_FIELD_INTERACTION_SCREEN       = 30;
+  CONDITION_FIELD_INTERACTION_ELEMENT_ID   = 31;
+
+  // DeviceContext fields
+  CONDITION_FIELD_DEVICE_OS_VERSION        = 40;
+  CONDITION_FIELD_DEVICE_APP_VERSION       = 41;
+  CONDITION_FIELD_DEVICE_NETWORK_TYPE      = 42;
+
+  // Aggregate / windowed fields (evaluated over a sliding time window)
+  CONDITION_FIELD_ERROR_COUNT_IN_WINDOW    = 50;
+  CONDITION_FIELD_CRASH_COUNT_IN_WINDOW    = 51;
+  CONDITION_FIELD_NETWORK_FAILURE_RATE     = 52;  // [0.0, 1.0]
+
+  // Arbitrary key from LogEvent.attributes or UserInteraction.properties
+  CONDITION_FIELD_CUSTOM_ATTRIBUTE         = 60;
+}
+
+enum ConditionOperator {
+  CONDITION_OPERATOR_UNSPECIFIED             = 0;
+  CONDITION_OPERATOR_EQUALS                  = 1;
+  CONDITION_OPERATOR_NOT_EQUALS              = 2;
+  CONDITION_OPERATOR_GREATER_THAN            = 3;
+  CONDITION_OPERATOR_LESS_THAN               = 4;
+  CONDITION_OPERATOR_GREATER_THAN_OR_EQUAL   = 5;
+  CONDITION_OPERATOR_LESS_THAN_OR_EQUAL      = 6;
+  CONDITION_OPERATOR_CONTAINS                = 7;
+  CONDITION_OPERATOR_NOT_CONTAINS            = 8;
+  CONDITION_OPERATOR_MATCHES_REGEX           = 9;
+  CONDITION_OPERATOR_STARTS_WITH             = 10;
+  CONDITION_OPERATOR_ENDS_WITH               = 11;
+  CONDITION_OPERATOR_IN_LIST                 = 12;  // value is comma-separated
+  CONDITION_OPERATOR_NOT_IN_LIST             = 13;
+}
+
+// A single predicate evaluated against an incoming TelemetryEvent.
+message Condition {
+  // Stable opaque ID for referencing this condition in audit logs
+  string condition_id = 1;
+  ConditionField field = 2;
+  ConditionOperator operator = 3;
+  // The right-hand-side literal.  Numeric comparisons parse this as f64.
+  string value = 4;
+  // Populated only when field == CONDITION_FIELD_CUSTOM_ATTRIBUTE.
+  // Identifies which key inside the attributes map to inspect.
+  string attribute_key = 5;
+  // Required for windowed aggregate fields (ERROR_COUNT_IN_WINDOW etc.).
+  // Defines the sliding window over which the aggregate is computed.
+  google.protobuf.Duration window_duration = 6;
+}
+
+// ── Trigger ───────────────────────────────────────────────────────────────────
+
+enum LogicalOperator {
+  LOGICAL_OPERATOR_UNSPECIFIED = 0;
+  LOGICAL_OPERATOR_AND         = 1;
+  LOGICAL_OPERATOR_OR          = 2;
+}
+
+// A compound trigger fires when its conditions evaluate to true according
+// to the logical operator.  Supports nested groups via sub_groups.
+message WorkflowTrigger {
+  repeated Condition conditions    = 1;
+  LogicalOperator logical_operator = 2;
+  // Nested condition groups; allows (A AND B) OR (C AND D) style predicates
+  repeated ConditionGroup sub_groups = 3;
+  // Minimum milliseconds between consecutive firings of this trigger.
+  // Prevents a single error storm from firing the workflow hundreds of times.
+  int64 cooldown_ms = 4;
+  // Maximum number of times this trigger may fire per session.
+  // 0 = unlimited.
+  uint32 max_fires_per_session = 5;
+}
+
+// A parenthesised group of conditions with its own logical operator.
+message ConditionGroup {
+  repeated Condition conditions    = 1;
+  LogicalOperator logical_operator = 2;
+}
+
+// ── Action ────────────────────────────────────────────────────────────────────
+
+enum ActionType {
+  ACTION_TYPE_UNSPECIFIED       = 0;
+  // Upload the full ring buffer contents to the ingestion proxy immediately
+  ACTION_TYPE_FLUSH_BUFFER      = 1;
+  // Adjust what fraction of new events are written to the ring buffer
+  ACTION_TYPE_SET_SAMPLING_RATE = 2;
+  // Discard events from the buffer that match a secondary filter
+  ACTION_TYPE_DROP_MATCHING     = 3;
+  // Attach key-value tags to all subsequent events in the session
+  ACTION_TYPE_TAG_SESSION       = 4;
+  // Pause event collection entirely for a duration
+  ACTION_TYPE_PAUSE_COLLECTION  = 5;
+  // Resume collection after a PAUSE_COLLECTION action
+  ACTION_TYPE_RESUME_COLLECTION = 6;
+}
+
+message WorkflowAction {
+  ActionType type = 1;
+
+  // ACTION_TYPE_SET_SAMPLING_RATE — fraction in [0.0, 1.0];
+  // 1.0 = capture everything, 0.0 = capture nothing.
+  double sampling_rate = 2;
+
+  // ACTION_TYPE_TAG_SESSION — appended to DeviceContext in all future events
+  map<string, string> session_tags = 3;
+
+  // ACTION_TYPE_DROP_MATCHING — a secondary predicate; only events that
+  // satisfy this condition are evicted from the buffer.
+  Condition drop_condition = 4;
+
+  // ACTION_TYPE_FLUSH_BUFFER — when true, the ring buffer is cleared after
+  // the payload is successfully acknowledged by the proxy.
+  bool clear_buffer_after_flush = 5;
+
+  // ACTION_TYPE_PAUSE_COLLECTION — how long to pause before auto-resuming.
+  // A zero duration means pause until an explicit RESUME action fires.
+  google.protobuf.Duration pause_duration = 6;
+}
+
+// ── Workflow ──────────────────────────────────────────────────────────────────
+
+// A complete, self-contained rule deployed over-the-air to devices.
+message Workflow {
+  // Stable UUID assigned by the control plane; never reused
+  string workflow_id  = 1;
+  string name         = 2;
+  string description  = 3;
+  // Disabled workflows are delivered to devices but silently skipped
+  bool   enabled      = 4;
+  // Lower value = evaluated first.  Ties broken by workflow_id lexicographic order.
+  int32  priority     = 5;
+  WorkflowTrigger trigger = 6;
+  WorkflowAction  action  = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp updated_at = 9;
+  string created_by   = 10;
+  // Optional list of app versions this workflow applies to.
+  // Empty list means all versions.
+  repeated string target_app_versions = 11;
+  // Optional list of OS versions this workflow applies to.
+  repeated string target_os_versions  = 12;
+  // If set, only devices whose device_id falls within this percentage bucket
+  // [0, 100) receive the workflow — used for staged rollouts.
+  uint32 rollout_percentage = 13;
+}
+
+// ── Bundle ────────────────────────────────────────────────────────────────────
+
+// The versioned container served by GET /v1/workflows on the control plane.
+// Devices compare their local bundle_version against the server's to decide
+// whether to apply the new rules.
+message WorkflowBundle {
+  // Unique ID for this specific bundle snapshot
+  string bundle_id    = 1;
+  // Monotonically increasing; devices only apply bundles with higher versions
+  int64  version      = 2;
+  // HTTP ETag value for conditional GET support
+  string etag         = 3;
+  repeated Workflow workflows = 4;
+  google.protobuf.Timestamp issued_at = 5;
+  // Devices must re-poll for a fresh bundle after this duration elapses.
+  // Control plane sets this based on deployment urgency.
+  google.protobuf.Duration ttl = 6;
+  // SHA-256 of the serialized `workflows` repeated field; devices verify
+  // integrity before applying.
+  bytes checksum_sha256 = 7;
+}
