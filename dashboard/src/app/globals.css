@@ -1,0 +1,77 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  /*
+   * GitHub-dark-inspired palette mapped to shadcn CSS variable names.
+   * focal-lens is a developer tool — dark mode only, no toggle.
+   *
+   * Reference hex values:
+   *   background   #0d1117   (canvas)
+   *   card         #161b22   (elevated surface)
+   *   border       #30363d   (divider lines)
+   *   foreground   #e6edf3   (primary text)
+   *   muted-fg     #7d8590   (secondary / placeholder text)
+   *   accent       #21262d   (hover / subtle fill)
+   *   primary      #f0f6fc   (action label on dark button)
+   *   destructive  #f85149   (error red)
+   */
+  :root {
+    --background:         214 32%  5%;   /* #0d1117 */
+    --foreground:         213 23% 91%;   /* #e6edf3 */
+
+    --card:               215 28%  9%;   /* #161b22 */
+    --card-foreground:    213 23% 91%;
+
+    --popover:            215 28%  9%;
+    --popover-foreground: 213 23% 91%;
+
+    --primary:            213 23% 98%;   /* near-white — high-contrast action text */
+    --primary-foreground: 214 32%  5%;
+
+    --secondary:          215 25% 13%;  /* #21262d */
+    --secondary-foreground: 213 23% 91%;
+
+    --muted:              215 25% 13%;
+    --muted-foreground:   215 14% 55%;  /* #7d8590 */
+
+    --accent:             215 25% 13%;
+    --accent-foreground:  213 23% 91%;
+
+    --destructive:          0 78% 53%;  /* #f85149 */
+    --destructive-foreground: 0  0% 100%;
+
+    --border:             215 20% 19%;  /* #30363d */
+    --input:              215 20% 19%;
+    --ring:               215 20% 19%;
+
+    --radius: 0.375rem;                 /* 6 px — matches GitHub's control radius */
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  /* ── Scrollbars (WebKit) ──────────────────────────────────────────────────── */
+  ::-webkit-scrollbar         { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track   { @apply bg-background; }
+  ::-webkit-scrollbar-thumb   { @apply rounded-full bg-border; }
+  ::-webkit-scrollbar-thumb:hover { background: hsl(215 20% 30%); }
+}
+
+@layer utilities {
+  .text-balance { text-wrap: balance; }
+
+  /* Monospace font helper used in event log tables */
+  .font-code {
+    font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
+    font-size: 0.75rem;
+    line-height: 1.5;
+  }
+}
