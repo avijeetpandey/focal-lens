@@ -1,0 +1,161 @@
+// focal_ffi.udl — UniFFI Interface Definition Language
+//
+// This file is the single source of truth for the public surface area of the
+// Focal Lens SDK that is exposed to Swift (iOS) and Kotlin (Android).
+// Running `make bindings` generates language-specific shims from this file via
+// `uniffi-bindgen generate --library target/debug/libfocal_ffi.dylib`.
+
+namespace focal_ffi {
+
+  // ── SDK lifecycle ──────────────────────────────────────────────────────────
+
+  /// Initialise the SDK.  Call once, typically from:
+  ///   iOS  — AppDelegate.application(_:didFinishLaunchingWithOptions:)
+  ///   Android — Application.onCreate()
+  ///
+  /// Throws `SdkError.AlreadyInitialised` if called more than once without
+  /// an intervening `sdk_stop()`.
+  [Throws=SdkError]
+  void sdk_start(SdkConfig config);
+
+  /// Gracefully stop the SDK:
+  ///   1. Uploads any buffered events to the ingestion proxy (best-effort).
+  ///   2. Stops the workflow bundle polling task.
+  ///   3. Releases all resources.
+  ///
+  /// Throws `SdkError.NotInitialised` if called before `sdk_start()`.
+  [Throws=SdkError]
+  void sdk_stop();
+
+  // ── Event logging ──────────────────────────────────────────────────────────
+
+  /// Write a structured log line into the ring buffer.  Non-blocking.
+  /// Events below `SdkConfig.min_log_level` are silently discarded.
+  [Throws=SdkError]
+  void log_event(LogLevel level, string message, record<string, string> attributes);
+
+  /// Record a completed HTTP request/response pair.  Non-blocking.
+  [Throws=SdkError]
+  void log_network_request(NetworkRequestRecord request);
+
+  /// Record a user interaction event.  Non-blocking.
+  [Throws=SdkError]
+  void log_user_interaction(UserInteractionRecord interaction);
+
+  // ── Flush ──────────────────────────────────────────────────────────────────
+
+  /// Drain the ring buffer, encode + gzip the payload, and upload it to the
+  /// ingestion proxy.  Resolves once the proxy acknowledges receipt.
+  ///
+  /// If a flush is already in-flight, this call is a no-op — the in-flight
+  /// flush will include all events currently buffered.
+  [Throws=SdkError, Async]
+  void flush_now();
+
+  // ── Workflow bundles ───────────────────────────────────────────────────────
+
+  /// Manually apply a serialised (JSON) WorkflowBundle received from the
+  /// control plane.  The SDK applies it automatically via polling when
+  /// `workflow_poll_url` is set; this API is for callers who want explicit
+  /// control over update timing.
+  [Throws=SdkError]
+  void apply_workflow_bundle_json(string bundle_json);
+
+  // ── Introspection ──────────────────────────────────────────────────────────
+
+  /// Returns the number of events currently buffered.
+  u64 buffered_event_count();
+
+  /// Returns the number of bytes currently buffered (encoded size).
+  u64 buffered_byte_size();
+};
+
+// ── Configuration ──────────────────────────────────────────────────────────────
+
+/// Full configuration passed to `sdk_start()`.
+dictionary SdkConfig {
+  /// Full URL of the ingestion proxy, e.g. "https://ingest.focal-lens.io"
+  string proxy_url;
+  /// Device and session metadata stamped on every telemetry event.
+  DeviceInfoRecord device_info;
+  /// Maximum bytes the ring buffer may use.  Default: 5 MiB (5242880).
+  u64 ring_buffer_max_bytes;
+  /// Event sampling rate in [0.0, 1.0].  1.0 = capture all events.
+  f64 sampling_rate;
+  /// If non-empty, the SDK polls this URL for WorkflowBundle updates.
+  string workflow_poll_url;
+  /// Polling interval in seconds.  0 disables background polling.
+  u64 workflow_poll_interval_secs;
+  /// Events below this severity are discarded before entering the ring buffer.
+  LogLevel min_log_level;
+};
+
+/// Static device + session metadata supplied by the host application.
+/// Populate from platform APIs (UIDevice on iOS, Build.* on Android).
+dictionary DeviceInfoRecord {
+  /// Stable UUID generated at first install; persisted in secure storage.
+  string device_id;
+  /// UUID regenerated each time the app comes to the foreground.
+  string session_id;
+  string app_version;
+  string app_build_number;
+  string os_name;
+  string os_version;
+  string device_model;
+  string device_manufacturer;
+};
+
+// ── Enumerations ───────────────────────────────────────────────────────────────
+
+enum LogLevel {
+  "Trace",
+  "Debug",
+  "Info",
+  "Warn",
+  "Error",
+  "Fatal",
+};
+
+enum HttpMethod {
+  "Get",
+  "Post",
+  "Put",
+  "Patch",
+  "Delete",
+  "Head",
+  "Options",
+};
+
+// ── Data transfer objects ──────────────────────────────────────────────────────
+
+/// A completed HTTP request/response pair captured by the network interceptor.
+dictionary NetworkRequestRecord {
+  HttpMethod method;
+  string url;
+  i32 status_code;
+  i64 duration_ms;
+  i64 request_body_bytes;
+  i64 response_body_bytes;
+  string? error_message;
+};
+
+/// A user interaction event from the UI instrumentation layer.
+dictionary UserInteractionRecord {
+  /// See InteractionType in telemetry.proto: "Tap", "Swipe", "Navigation", etc.
+  string interaction_type;
+  string element_id;
+  string screen_name;
+  record<string, string> properties;
+};
+
+// ── Errors ─────────────────────────────────────────────────────────────────────
+
+[Error]
+enum SdkError {
+  "AlreadyInitialised",
+  "NotInitialised",
+  "EventTooLarge",
+  "FlushTransport",
+  "FlushRejected",
+  "Internal",
+};
