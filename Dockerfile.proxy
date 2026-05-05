@@ -1,0 +1,52 @@
+# ── Stage 1: Build ─────────────────────────────────────────────────────────────
+FROM rust:1.82-slim-bookworm AS builder
+
+# System deps: pkg-config + libssl for reqwest, protoc for proto codegen
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    pkg-config libssl-dev protobuf-compiler \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Copy workspace manifests first for layer caching
+COPY Cargo.toml Cargo.lock ./
+COPY crates/focal-core/Cargo.toml  crates/focal-core/Cargo.toml
+COPY crates/focal-ffi/Cargo.toml   crates/focal-ffi/Cargo.toml
+COPY crates/focal-proxy/Cargo.toml crates/focal-proxy/Cargo.toml
+
+# Stub source files so cargo can resolve the dependency graph and cache deps
+RUN mkdir -p crates/focal-core/src  crates/focal-ffi/src  crates/focal-proxy/src \
+ && echo 'fn main() {}' > crates/focal-proxy/src/main.rs \
+ && echo '' > crates/focal-core/src/lib.rs \
+ && echo '' > crates/focal-ffi/src/lib.rs
+
+# Pre-fetch and compile dependencies (this layer is cached unless Cargo.toml changes)
+RUN cargo build -p focal-proxy --release 2>&1 || true
+
+# Now copy all real source + proto files
+COPY proto/ proto/
+COPY crates/ crates/
+
+# Touch main.rs so cargo rebuilds it even when only source files changed
+RUN touch crates/focal-proxy/src/main.rs
+
+RUN cargo build -p focal-proxy --release
+
+# ── Stage 2: Runtime ───────────────────────────────────────────────────────────
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /app/target/release/focal-proxy /usr/local/bin/focal-proxy
+
+# Embed migrations so they are available at runtime
+COPY --from=builder /app/crates/focal-proxy/migrations /migrations
+
+ENV FOCAL_LISTEN_ADDR=0.0.0.0:8080
+ENV RUST_LOG=focal_proxy=info,tower_http=info
+
+EXPOSE 8080
+
+ENTRYPOINT ["focal-proxy"]
