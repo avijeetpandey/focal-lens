@@ -1,0 +1,34 @@
+# ── Rust ──────────────────────────────────────────────────────────────────────
+/target/
+# Cargo.lock is committed for reproducible builds (binary workspace).
+
+# ── Node / Next.js ────────────────────────────────────────────────────────────
+dashboard/node_modules/
+dashboard/.next/
+dashboard/out/
+dashboard/.env
+dashboard/.env.local
+dashboard/.env.production.local
+dashboard/.env.development.local
+dashboard/tsconfig.tsbuildinfo
+
+# ── Generated code ────────────────────────────────────────────────────────────
+mobile/ios/FocalLens/Generated/
+mobile/android/focal-lens/src/main/kotlin/io/focallens/sdk/generated/
+
+# ── Local data written by focal-proxy (LocalDiskStorage fallback) ─────────────
+data/
+
+# ── OS / editor artefacts ─────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/settings.json
+
+# ── Environment files (use .env.example as a template) ───────────────────────
+.env
+.env.local
+*.pem
+*.key
